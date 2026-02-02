@@ -1,0 +1,339 @@
+#include <stdio.h>
+
+#define INITIAL_STOCK 1000.0
+
+typedef struct {
+    const char *name;
+    double rate;        
+    double stock;       
+    double sold_today;  
+    int max_per_txn;    
+} Fuel;
+
+typedef struct {
+    const char *name;
+    double tax_rate;
+    int count;          
+} VehicleType;
+
+static void print_banner(void) {
+    printf("=========================================================\n");
+    printf("   WELCOME TO TurboFill FUEL STATION MANAGEMENT SYSTEM     \n");
+    printf("=========================================================\n\n");
+
+    printf("========= CURRENT PRICING & POLICIES =========\n");
+    printf("Fuel Rates:\n");
+    printf("  Regular Gas : $3.00/gal (Max: 200 gal/transaction)\n");
+    printf("  Premium Gas : $4.00/gal (Max: 200 gal/transaction)\n");
+    printf("  Diesel      : $3.50/gal (Max: 400 gal/transaction)\n\n");
+
+    printf("State Fuel Tax Rates:\n");
+    printf("  Motorcycle  : 2%%\n");
+    printf("  Car         : 3%%\n");
+    printf("  Truck       : 1%%\n\n");
+
+    printf("Bulk Discount Rates:\n");
+    printf("  30+ gallons : 5%% off total\n");
+    printf("  50+ gallons : 10%% off total\n\n");
+
+    printf("Loyalty Program: Additional 2%% off total\n");
+    printf("=============================================\n\n");
+}
+
+static void print_main_menu(void) {
+    printf("\n\n========= SYSTEM MODE SELECTION =========\n");
+    printf("1. Daily Operations (Customer Service)\n");
+    printf("2. Station Management (Administrative)\n");
+    printf("3. Exit System\n");
+    printf("=========================================\n");
+    printf("Select Mode: ");
+}
+
+static void print_daily_menu(void) {
+    printf("\n\n========= DAILY OPERATIONS MODE =========\n");
+    printf("1. Serve New Customer\n");
+    printf("2. View Current Day Summary\n");
+    printf("3. Return to Main Menu\n");
+    printf("========================================\n");
+    printf("Choice: ");
+}
+
+static void print_station_menu(void) {
+    printf("\n\n========= STATION MANAGEMENT =========\n");
+    printf("1. Fuel Inventory Status\n");
+    printf("2. Return to Main Menu\n");
+    printf("======================================\n");
+    printf("Choice: ");
+}
+
+static double bulk_discount_rate(double qty) {
+    if (qty >= 50.0) return 0.10;
+    if (qty >= 30.0) return 0.05;
+    return 0.0;
+}
+
+static void show_inventory(Fuel fuels[3]) {
+    printf("\n==========================================\n");
+    printf("         FUEL INVENTORY STATUS        \n");
+    printf("==========================================\n");
+    printf(" Stock Status Thresholds:             \n");
+    printf("   CRITICAL: = 0 gallons              \n");
+    printf("   LOW: = 200 gallons                 \n");
+    printf("   NORMAL: > 200 gallons              \n");
+    printf("==========================================\n");
+
+    for (int i = 0; i < 3; i++) {
+        const char *label = (i == 0 ? "REGULAR GAS" : (i == 1 ? "PREMIUM GAS" : "DIESEL"));
+        const char *status;
+        if (fuels[i].stock <= 0.0) status = "CRITICAL (EMPTY)";
+        else if (fuels[i].stock == 200.0) status = "LOW";
+        else status = "NORMAL";
+
+        printf(" %s:\n", label);
+        printf("   Current Stock    : %.1f gal\n", fuels[i].stock);
+        printf("   Sold Today       : %.1f gal\n", fuels[i].sold_today);
+        printf("   Stock Status     : %s\n", status);
+        printf("==========================================\n");
+    }
+}
+
+/* Post-sale warnings across ALL fuels */
+static void warn_stock_levels_post(const Fuel fuels[3]) {
+    for (int i = 0; i < 3; i++) {
+        const char *label = (i == 0 ? "Regular Gas" : (i == 1 ? "Premium Gas" : "Diesel"));
+        if (fuels[i].stock == 200.0) {
+            printf("\n*** LOW STOCK WARNING ***\n");
+            printf("   %s: 200.0 gal remaining\n", label);
+        }
+        if (fuels[i].stock <= 0.0) {
+            printf("\n*** CRITICAL ALERT: Emergency fuel stock level! ***\n");
+            printf("   %s: 0.0 gal remaining\n", label);
+        }
+    }
+}
+
+/* Pre-sale warnings for selected fuel:
+   - LOW if sale lands exactly on 200.0
+   - CRITICAL if sale empties to 0.0
+*/
+static void warn_pre_sale_threshold(const Fuel *fuel, double qty) {
+    double after = fuel->stock - qty;
+
+    if (after == 200.0) {
+        printf("\n*** LOW STOCK WARNING ***\n");
+        printf("   %s: 200.0 gal remaining\n", fuel->name);
+    }
+    if (after <= 0.0) {
+        printf("\n*** CRITICAL ALERT: Emergency fuel stock level! ***\n");
+        printf("   %s: 0.0 gal remaining\n", fuel->name);
+    }
+}
+
+static void receipt_header(int receipt_no) {
+    printf("\n==========================================\n");
+    printf("           FUEL RECEIPT #%03d          \n", receipt_no);
+    printf("==========================================\n");
+}
+
+int main(void) {
+    Fuel fuels[3] = {
+        { "Regular Gas", 3.00, INITIAL_STOCK, 0.0, 200 },
+        { "Premium Gas", 4.00, INITIAL_STOCK, 0.0, 200 },
+        { "Diesel",      3.50, INITIAL_STOCK, 0.0, 400 }
+    };
+
+    VehicleType vtypes[3] = {
+        {"Motorcycle", 0.02, 0},
+        {"Car",        0.03, 0},
+        {"Truck",      0.01, 0}
+    };
+
+    int customers = 0;
+    double total_fuel_sold = 0.0;
+    double sales_revenue = 0.0;
+    double state_tax_collected = 0.0;
+    double total_discounts = 0.0;
+    double customer_payments = 0.0;
+    int receipt_no = 0;
+
+    print_banner();
+
+    int running = 1;
+    while (running) {
+        int mode_choice;
+        print_main_menu();
+        if (scanf("%d", &mode_choice) != 1) return 0;
+
+        if (mode_choice == 1) {
+            int stay_daily = 1;
+            while (stay_daily) {
+                int dchoice;
+                print_daily_menu();
+                if (scanf("%d", &dchoice) != 1) return 0;
+
+                if (dchoice == 1) {
+                    printf("\n--- CUSTOMER #%d ---\n\n", customers + 1);
+
+                    printf("Select Fuel Type:\n");
+                    printf("1. Regular Gas ($3.00/gal) - Stock: %.1f gal\n", fuels[0].stock);
+                    printf("2. Premium Gas ($4.00/gal) - Stock: %.1f gal\n", fuels[1].stock);
+                    printf("3. Diesel ($3.50/gal)      - Stock: %.1f gal\n", fuels[2].stock);
+                    printf("Fuel Choice: ");
+                    int fchoice;
+                    if (scanf("%d", &fchoice) != 1) return 0;
+                    if (fchoice < 1 || fchoice > 3) {
+                        printf("Invalid fuel choice. Transaction canceled.\n");
+                        continue;
+                    }
+                    int fidx = fchoice - 1;
+
+                    printf("Enter quantity in gallons (Max: %d): ", fuels[fidx].max_per_txn);
+                    double qty;
+                    if (scanf("%lf", &qty) != 1) return 0;
+                    if (qty <= 0) {
+                        printf("Invalid quantity. Transaction canceled.\n");
+                        continue;
+                    }
+                    if (qty > fuels[fidx].max_per_txn) {
+                        printf("Quantity exceeds per-transaction limit. Transaction canceled.\n");
+                        continue;
+                    }
+                    if (qty > fuels[fidx].stock) {
+                        printf("Insufficient stock. Transaction canceled.\n");
+                        continue;
+                    }
+
+                    /* Pre-sale warnings */
+                    warn_pre_sale_threshold(&fuels[fidx], qty);
+
+                    printf("\nSelect Vehicle Type:\n");
+                    printf("1. Motorcycle (2%% state fuel tax)\n");
+                    printf("2. Car (3%% state fuel tax)\n");
+                    printf("3. Truck (1%% state fuel tax)\n");
+                    printf("Vehicle Choice: ");
+                    int vchoice;
+                    if (scanf("%d", &vchoice) != 1) return 0;
+                    if (vchoice < 1 || vchoice > 3) {
+                        printf("Invalid vehicle choice. Transaction canceled.\n");
+                        continue;
+                    }
+                    int vidx = vchoice - 1;
+
+                    printf("Is customer a loyalty member? (1=Yes, 0=No): ");
+                    int loyalty;
+                    if (scanf("%d", &loyalty) != 1) return 0;
+                    if (loyalty != 0) loyalty = 1;
+
+                    double base = qty * fuels[fidx].rate;
+                    double tax = base * vtypes[vidx].tax_rate;
+                    double predisc_total = base + tax;
+
+                    double bdisc_rate = bulk_discount_rate(qty);
+                    double bulk_disc = predisc_total * bdisc_rate;
+                    double loyalty_disc = loyalty ? (predisc_total * 0.02) : 0.0;
+                    double total_payable = predisc_total - bulk_disc - loyalty_disc;
+
+                    /* Commit sale */
+                    receipt_no++;
+                    customers++;
+                    fuels[fidx].stock -= qty;
+                    fuels[fidx].sold_today += qty;
+                    vtypes[vidx].count++;
+
+                    total_fuel_sold += qty;
+                    sales_revenue += base;
+                    state_tax_collected += tax;
+                    total_discounts += (bulk_disc + loyalty_disc);
+                    customer_payments += total_payable;
+
+                    /* Post-sale warnings */
+                    warn_stock_levels_post(fuels);
+
+                    receipt_header(receipt_no);
+                    printf(" Fuel Type    : %-18s\n", fuels[fidx].name);
+                    printf(" Vehicle Type : %-18s\n", vtypes[vidx].name);
+                    printf(" Quantity     : %-.2f  gal\n", qty);
+                    printf(" Rate         : $%.2f  /gal\n", fuels[fidx].rate);
+                    printf(" Loyalty      : %s\n", loyalty ? "Yes" : "No");
+                    printf("==========================================\n");
+                    printf(" Base Cost    : $%-28.2f\n", base);
+                    printf(" State Tax    : $%-28.2f\n", tax);
+                    if (bulk_disc > 0.0)
+                        printf(" Bulk Discount: -$%-27.2f\n", bulk_disc);
+                    if (loyalty_disc > 0.0)
+                        printf(" Loyalty Disc.: -$%-27.2f\n", loyalty_disc);
+                    printf("==========================================\n");
+                    printf(" TOTAL PAYABLE: $%-28.2f\n", total_payable);
+                    printf("==========================================\n\n");
+
+                    printf("Transaction completed successfully!\n");
+
+                } else if (dchoice == 2) {
+                    double avg_payment = (customers > 0) ? (customer_payments / customers) : 0.0;
+                    double avg_fuel = (customers > 0) ? (total_fuel_sold / customers) : 0.0;
+                    double station_net_income = customer_payments - state_tax_collected;
+
+                    printf("\n==========================================\n");
+                    printf("          CURRENT DAY SUMMARY         \n");
+                    printf("==========================================\n");
+                    printf(" Total Customers    : %-14d\n", customers);
+                    printf(" Total Fuel Sold    : %-7.1f  gal \n", total_fuel_sold);
+                    printf(" Sales Revenue      : $%-14.2f\n", sales_revenue);
+                    printf(" State Tax Collected: $%-14.2f\n", state_tax_collected);
+                    printf(" Total Discounts    : $%-14.2f\n", total_discounts);
+                    printf(" Customer Payments  : $%-14.2f\n", customer_payments);
+                    printf(" Station Net Income : $%-14.2f\n", station_net_income);
+                    printf("==========================================\n");
+                    printf(" Vehicle Distribution:\n");
+                    printf(" Motorcycles        : %-14d\n", vtypes[0].count);
+                    printf(" Cars               : %-14d\n", vtypes[1].count);
+                    printf(" Trucks             : %-14d\n", vtypes[2].count);
+                    printf("==========================================\n");
+                    printf(" Average Payment    : $%-14.2f\n", avg_payment);
+                    printf(" Avg Fuel/Customer  : %-7.2f   gal\n", avg_fuel);
+                    printf("==========================================\n");
+
+                } else if (dchoice == 3) {
+                    stay_daily = 0;
+                } else {
+                    printf("Invalid choice.\n");
+                }
+            }
+
+        } else if (mode_choice == 2) {
+            int stay_mgmt = 1;
+            while (stay_mgmt) {
+                int schoice;
+                print_station_menu();
+                if (scanf("%d", &schoice) != 1) return 0;
+
+                if (schoice == 1) {
+                    show_inventory(fuels);
+                    warn_stock_levels_post(fuels);
+                } else if (schoice == 2) {
+                    stay_mgmt = 0;
+                } else {
+                    printf("Invalid choice.\n");
+                }
+            }
+
+        } else if (mode_choice == 3) {
+            int confirm;
+            printf("\nAre you sure you want to exit? (1=Yes, 0=No): ");
+            if (scanf("%d", &confirm) != 1) return 0;
+            if (confirm == 1) {
+                printf("\n==========================================\n");
+                printf(" Thank you for using TurboFill Fuel Station! \n");
+                printf("            System Exiting...         \n");
+                printf("==========================================\n");
+                running = 0;
+            } else {
+                printf("Exit cancelled. Returning to main menu.\n");
+            }
+        } else {
+            printf("Invalid selection.\n");
+        }
+    }
+
+    return 0;
+}
